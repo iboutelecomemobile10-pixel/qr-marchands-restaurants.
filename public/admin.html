@@ -1,0 +1,246 @@
+public/admin.html
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QR Marchands - Gestion</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f4;color:#222;font-family:Arial,sans-serif}
+header{background:#126b43;color:white;padding:20px}
+main{max-width:950px;margin:auto;padding:16px}
+section{background:white;padding:18px;margin:15px 0;border-radius:12px}
+h2{color:#126b43}
+input,button{padding:12px;border-radius:8px;margin:5px 0}
+input{width:100%;border:1px solid #ccc}
+button{border:0;background:#126b43;color:white;cursor:pointer}
+.order,.dish{border-bottom:1px solid #ddd;padding:12px 0}
+small{color:#666}
+.status{font-weight:bold;color:#126b43}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1}
+</style>
+</head>
+<body>
+<header>
+<h1>QR Marchands</h1>
+<p id="restaurant">Tableau de bord du restaurant</p>
+</header>
+<main>
+
+<section>
+<h2>Informations du restaurant</h2>
+<p id="info">Chargement...</p>
+<label>Nom du restaurant</label>
+<input id="name" placeholder="Nom du restaurant">
+<label>Adresse</label>
+<input id="address" placeholder="Adresse">
+<label>Téléphone</label>
+<input id="phone" placeholder="Téléphone">
+<div class="row">
+<div>
+<label>Temps de préparation (minutes)</label>
+<input id="base" type="number" min="1">
+</div>
+<div>
+<label>Minutes supplémentaires par commande</label>
+<input id="extra" type="number" min="0">
+</div>
+</div>
+<button onclick="saveSettings()">Enregistrer les informations</button>
+</section>
+
+<section>
+<h2>Ajouter un plat</h2>
+<input id="dishName" placeholder="Nom du plat">
+<input id="category" placeholder="Catégorie (Plats, boissons...)">
+<input id="description" placeholder="Description du plat">
+<input id="price" type="number" min="1" placeholder="Prix en FCFA">
+<button onclick="addDish()">Ajouter au menu</button>
+<p id="dishMessage"></p>
+</section>
+
+<section>
+<h2>Mon menu</h2>
+<div id="menu">Chargement...</div>
+</section>
+
+<section>
+<h2>Commandes reçues</h2>
+<button onclick="loadOrders()">Actualiser les commandes</button>
+<div id="orders">Chargement...</div>
+</section>
+
+<section>
+<h2>Mon QR code</h2>
+<button onclick="loadQR()">Afficher mon QR code</button>
+<div id="qr"></div>
+</section>
+
+</main>
+
+<script>
+let data={};
+
+async function api(url,options={}){
+ const r=await fetch(url,{
+  ...options,
+  headers:{"Content-Type":"application/json",...(options.headers||{})}
+ });
+ const result=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(result.error||"Une erreur est survenue");
+ return result;
+}
+
+async function load(){
+ try{
+  data=await api("/api/admin");
+  const s=data.settings;
+  document.getElementById("restaurant").textContent=s.restaurant;
+  document.getElementById("name").value=s.restaurant||"";
+  document.getElementById("address").value=s.address||"";
+  document.getElementById("phone").value=s.phone||"";
+  document.getElementById("base").value=s.basePrepMinutes||20;
+  document.getElementById("extra").value=s.minutesPerOrder||5;
+  document.getElementById("info").textContent="Paramètres chargés.";
+  renderMenu();
+  renderOrders();
+ }catch(e){
+  document.getElementById("info").textContent=e.message;
+ }
+}
+
+async function saveSettings(){
+ try{
+  const result=await api("/api/settings",{
+   method:"POST",
+   body:JSON.stringify({
+    restaurant:document.getElementById("name").value.trim(),
+    address:document.getElementById("address").value.trim(),
+    phone:document.getElementById("phone").value.trim(),
+    basePrepMinutes:Number(document.getElementById("base").value),
+    minutesPerOrder:Number(document.getElementById("extra").value)
+   })
+  });
+  document.getElementById("info").textContent="Informations enregistrées.";
+  document.getElementById("restaurant").textContent=result.restaurant;
+ }catch(e){alert(e.message)}
+}
+
+async function addDish(){
+ const name=document.getElementById("dishName").value.trim();
+ const category=document.getElementById("category").value.trim();
+ const description=document.getElementById("description").value.trim();
+ const price=Number(document.getElementById("price").value);
+ if(!name||!price||price<1){alert("Indique un nom et un prix valide.");return}
+ try{
+  await api("/api/menu",{
+   method:"POST",
+   body:JSON.stringify({name,category,description,price})
+  });
+  document.getElementById("dishName").value="";
+  document.getElementById("category").value="";
+  document.getElementById("description").value="";
+  document.getElementById("price").value="";
+  document.getElementById("dishMessage").textContent="Plat ajouté !";
+  await load();
+ }catch(e){alert(e.message)}
+}
+
+function renderMenu(){
+ const el=document.getElementById("menu");
+ el.replaceChildren();
+ (data.menu||[]).forEach(p=>{
+  const div=document.createElement("div");
+  div.className="dish";
+  const title=document.createElement("strong");
+  title.textContent=p.name+" — "+Number(p.price).toLocaleString("fr-FR")+" FCFA";
+  const detail=document.createElement("p");
+  detail.textContent=p.category+" | "+(p.available?"Disponible":"Indisponible");
+  const button=document.createElement("button");
+  button.textContent=p.available?"Rendre indisponible":"Rendre disponible";
+  button.onclick=()=>toggleDish(p);
+  div.append(title,detail,button);
+  el.append(div);
+ });
+ if(!data.menu?.length)el.textContent="Aucun plat.";
+}
+
+async function toggleDish(p){
+ try{
+  await api("/api/menu/"+encodeURIComponent(p.id),{
+   method:"PATCH",
+   body:JSON.stringify({available:!p.available})
+  });
+  await load();
+ }catch(e){alert(e.message)}
+}
+
+function renderOrders(){
+ const el=document.getElementById("orders");
+ el.replaceChildren();
+ const orders=[...(data.orders||[])].reverse();
+ if(!orders.length){el.textContent="Aucune commande.";return}
+ orders.forEach(o=>{
+  const div=document.createElement("div");
+  div.className="order";
+  const heading=document.createElement("strong");
+  heading.textContent=o.id+" — "+o.customer;
+  const details=document.createElement("p");
+  details.textContent=o.items.map(i=>i.name+" × "+i.qty).join(", ");
+  const total=document.createElement("p");
+  total.textContent="Total : "+Number(o.total).toLocaleString("fr-FR")+" FCFA";
+  const estimate=document.createElement("p");
+  estimate.textContent="Temps estimé : "+o.eta+" minutes";
+  const status=document.createElement("p");
+  status.className="status";
+  status.textContent="Statut : "+o.status;
+  const select=document.createElement("select");
+  ["reçue","en préparation","prête","livrée","annulée"].forEach(s=>{
+   const option=document.createElement("option");
+   option.value=s;option.textContent=s;
+   select.append(option);
+  });
+  select.value=o.status;
+  select.onchange=()=>updateStatus(o.id,select.value);
+  div.append(heading,details,total,estimate,status,select);
+  el.append(div);
+ });
+}
+
+async function updateStatus(id,status){
+ try{
+  await api("/api/orders/"+encodeURIComponent(id),{
+   method:"PATCH",body:JSON.stringify({status})
+  });
+  await load();
+ }catch(e){alert(e.message)}
+}
+
+async function loadOrders(){await load()}
+
+async function loadQR(){
+ try{
+  const result=await api("/api/qr");
+  const img=document.createElement("img");
+  img.src=result.data;
+  img.alt="QR code du menu";
+  img.style.maxWidth="280px";
+  img.style.width="100%";
+  const link=document.createElement("a");
+  link.href=result.url;
+  link.textContent="Ouvrir le menu client";
+  link.target="_blank";
+  link.rel="noopener";
+  const el=document.getElementById("qr");
+  el.replaceChildren(img,document.createElement("br"),link);
+ }catch(e){alert(e.message)}
+}
+
+load();
+setInterval(load,20000);
+</script>
+</body>
+</html>
