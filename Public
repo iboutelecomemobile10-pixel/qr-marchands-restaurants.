@@ -1,1 +1,183 @@
 public/menu.html
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR Marchands - Menu</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#f5f7f5;color:#222}
+header{background:#126b43;color:white;padding:22px 16px;text-align:center}
+header h1{margin:0 0 8px}
+main{max-width:850px;margin:auto;padding:18px}
+h2{color:#126b43}
+#menu{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+article{background:white;padding:16px;border-radius:12px;box-shadow:0 2px 8px #0001}
+article h3{margin:0 0 8px}
+.price{font-weight:bold;color:#126b43}
+button{border:0;border-radius:8px;padding:11px 14px;background:#126b43;color:white;cursor:pointer}
+button:disabled{opacity:.5}
+input{width:100%;padding:12px;margin:7px 0 12px;border:1px solid #ccc;border-radius:8px}
+#cart{background:white;padding:16px;border-radius:12px;margin-top:22px}
+#message{font-weight:bold;margin-top:12px}
+</style>
+</head>
+<body>
+<header>
+<h1 id="restaurant">QR Marchands</h1>
+<p id="address">Menu numérique</p>
+</header>
+
+<main>
+<h2>Notre menu</h2>
+<div id="menu">Chargement du menu...</div>
+
+<section id="cart">
+<h2>Mon panier</h2>
+<div id="items">Votre panier est vide.</div>
+<p><strong>Total : <span id="total">0</span> FCFA</strong></p>
+
+<h3>Vos informations</h3>
+<input id="customer" placeholder="Votre nom" maxlength="80">
+<input id="phone" placeholder="Votre numéro de téléphone" maxlength="20">
+<button id="orderButton" onclick="sendOrder()">Envoyer ma commande</button>
+<p id="message"></p>
+</section>
+</main>
+
+<script>
+let menu=[];
+let cart=[];
+
+const money=n=>Number(n).toLocaleString("fr-FR");
+
+async function loadMenu(){
+  try{
+    const response=await fetch("/api/public");
+    if(!response.ok) throw new Error();
+    const data=await response.json();
+
+    document.getElementById("restaurant").textContent=data.settings.restaurant;
+    document.getElementById("address").textContent=data.settings.address;
+    menu=data.menu;
+
+    const container=document.getElementById("menu");
+    container.replaceChildren();
+
+    if(!menu.length){
+      container.textContent="Aucun plat disponible pour le moment.";
+      return;
+    }
+
+    menu.forEach(p=>{
+      const card=document.createElement("article");
+      const name=document.createElement("h3");
+      const description=document.createElement("p");
+      const price=document.createElement("p");
+      const button=document.createElement("button");
+
+      name.textContent=p.name;
+      description.textContent=p.description||"";
+      price.className="price";
+      price.textContent=money(p.price)+" FCFA";
+      button.textContent="Ajouter au panier";
+      button.onclick=()=>addItem(p.id);
+
+      card.append(name,description,price,button);
+      container.appendChild(card);
+    });
+  }catch(e){
+    document.getElementById("menu").textContent=
+      "Impossible de charger le menu. Réessayez plus tard.";
+  }
+}
+
+function addItem(id){
+  const item=cart.find(x=>x.id===id);
+  if(item)item.qty++;
+  else cart.push({id,qty:1});
+  renderCart();
+}
+
+function renderCart(){
+  const container=document.getElementById("items");
+  container.replaceChildren();
+  let total=0;
+
+  if(!cart.length){
+    container.textContent="Votre panier est vide.";
+  }
+
+  cart.forEach(item=>{
+    const product=menu.find(p=>p.id===item.id);
+    if(!product)return;
+
+    total+=product.price*item.qty;
+
+    const line=document.createElement("p");
+    line.textContent=product.name+" × "+item.qty+" ";
+
+    const remove=document.createElement("button");
+    remove.textContent="−";
+    remove.onclick=()=>{
+      item.qty--;
+      if(item.qty<=0)cart=cart.filter(x=>x.id!==item.id);
+      renderCart();
+    };
+
+    const add=document.createElement("button");
+    add.textContent="+";
+    add.style.marginLeft="6px";
+    add.onclick=()=>{item.qty++;renderCart()};
+
+    line.append(remove,add);
+    container.appendChild(line);
+  });
+
+  document.getElementById("total").textContent=money(total);
+}
+
+async function sendOrder(){
+  const customer=document.getElementById("customer").value.trim();
+  const phone=document.getElementById("phone").value.trim();
+  const message=document.getElementById("message");
+  const button=document.getElementById("orderButton");
+
+  if(!customer||!cart.length){
+    message.textContent="Indiquez votre nom et ajoutez un plat.";
+    return;
+  }
+
+  button.disabled=true;
+  message.textContent="Envoi de votre commande...";
+
+  try{
+    const response=await fetch("/api/orders",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({customer,phone,items:cart})
+    });
+
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||"Erreur");
+
+    message.textContent="Commande envoyée ! Numéro : "+data.id+
+      ". Temps estimé : "+data.eta+" minutes.";
+
+    cart=[];
+    renderCart();
+    document.getElementById("customer").value="";
+    document.getElementById("phone").value="";
+  }catch(e){
+    message.textContent=e.message||"Erreur lors de l'envoi.";
+  }finally{
+    button.disabled=false;
+  }
+}
+
+loadMenu();
+</script>
+</body>
+</html>
